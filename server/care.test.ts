@@ -150,7 +150,9 @@ test('the API: status with the defaults, settings by person or own agent, failur
   assert.equal(byAgent.status, 200, 'a session/agent can change its person\'s Care settings');
   assert.equal(byAgent.body.settings.reports, 'off');
   assert.equal(byAgent.body.nightly.on, true);
-  const set = (await call(person, 'POST', '/api/care/settings', { reports: 'issue+pr', repair: false })) as { status: number; body: { settings: { repair: boolean; reports: string } } };
+  const offSend = (await call(agent, 'POST', `/api/care/failures/${id}/send`)) as { status: number };
+  assert.equal(offSend.status, 403, 'Off stops the private report too (docs/care.md "Report upstream")');
+  const set =(await call(person, 'POST', '/api/care/settings', { reports: 'issue+pr', repair: false })) as { status: number; body: { settings: { repair: boolean; reports: string } } };
   assert.deepEqual(set.body.settings, { repair: false, reports: 'issue+pr' });
   const bad = (await call(person, 'POST', '/api/care/settings', { reports: 'all' })) as { status: number };
   assert.equal(bad.status, 400);
@@ -164,4 +166,37 @@ test('the API: status with the defaults, settings by person or own agent, failur
   const n = (await call(agent, 'POST', '/api/care/nightly', { summary: 'Up to date; 1 repaired.' })) as { status: number };
   assert.equal(n.status, 200);
   assert.equal(care.loadCare(null).nightly?.summary, 'Up to date; 1 repaired.');
+});
+
+test('the docs agree on upstream reports: default, the one exception, public or private, who changes it, Off (#1876)', () => {
+  // Markdown wraps its lines: compare with the whitespace folded.
+  const doc = (f: string) => fs.readFileSync(new URL(`../docs/${f}`, import.meta.url), 'utf8');
+  const flat = (t: string) => t.replace(/\s+/g, ' ');
+  const careDoc = doc('care.md');
+  const bugDoc = doc('bug-reports.md');
+  const secDoc = doc('security-model.md');
+  // docs/care.md is the detailed guide the others link to (heading "4. Report upstream" = anchor #4-report-upstream).
+  assert.match(careDoc, /^## 4\. Report upstream$/m);
+  const section = flat(careDoc.slice(careDoc.indexOf('## 4. Report upstream'), careDoc.indexOf('## On the phone')));
+  assert.ok(section.includes(`| \`${care.careReportsOf(undefined)}\` (default) |`), 'the default in the table is the code\'s');
+  assert.match(section, /\*\*Default:\*\* on \(`issue`\)/);
+  assert.match(section, /\*\*public\*\* issue/);
+  assert.match(section, /\*\*privately\*\*/);
+  assert.match(section, /\*\*Who changes it:\*\* the person, or their own sessions/);
+  assert.match(section, /Report problems in Taskdesk › Off/);
+  // The short versions say the same and link there.
+  const intro = flat(bugDoc.slice(0, bugDoc.indexOf('## What a person sees')));
+  const lines = secDoc.split('\n');
+  const endpoint = lines.find((l) => l.startsWith("| The Taskdesk team's bug-report endpoint |")) ?? '';
+  const github = lines.find((l) => l.startsWith('| GitHub, the public `taskdeskdev/taskdesk` repository |')) ?? '';
+  for (const [name, text] of [['bug-reports.md', intro], ['security-model.md (endpoint)', endpoint], ['security-model.md (GitHub)', github]]) {
+    assert.ok(text, `${name} has the passage`);
+    assert.match(text, /care\.md#4-report-upstream/, `${name} links the Care guide`);
+    assert.match(text, /nightly care run/, `${name} names the nightly care run`);
+    assert.match(text, /on by default/, `${name} says it is on by default`);
+    assert.match(text, /Report problems in Taskdesk/, `${name} names the setting`);
+    assert.doesNotMatch(text, /only the person changes|never by itself|only when you press Send/, `${name} has no rule the code does not keep`);
+  }
+  for (const [name, text] of [['bug-reports.md', intro], ['security-model.md (endpoint)', endpoint]]) assert.match(text, /own sessions/, `${name}: the person's own sessions may change it too`);
+  assert.match(intro, /\*\*public\*\* issue.*without one \*\*privately\*\*/);
 });
