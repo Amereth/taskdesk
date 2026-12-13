@@ -30,6 +30,7 @@ type RunOpts = { stdin?: string; timeoutMs?: number; onStdout?: (chunk: string) 
 
 /** Runs `taskdesk <args>` as the person. Resolves with the exit code and output; rejects on a timeout. */
 function runKit(person: KitPerson, args: string[], opts: RunOpts = {}): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  if (opts.signal?.aborted) return Promise.reject(new KitError('The kit request was cancelled.', null));
   const unit = `td-kit-${person.id}-${randomUUID().slice(0, 8)}`.slice(0, 63);
   return new Promise((resolve, reject) => {
     let child: ReturnType<typeof runAs>;
@@ -47,7 +48,12 @@ function runKit(person: KitPerson, args: string[], opts: RunOpts = {}): Promise<
       child.kill('SIGTERM');
     }, opts.timeoutMs ?? TIMEOUT);
     // Stopped from outside: the whole unit ends (the kit's own SIGTERM handler tidies up).
-    opts.signal?.addEventListener('abort', () => void stopRunAs(child.unit).catch(() => child.kill('SIGTERM')), { once: true });
+    const stop = () => void stopRunAs(child.unit).catch(() => child.kill('SIGTERM'));
+    opts.signal?.addEventListener('abort', stop, { once: true });
+    const cleanup = () => {
+      clearTimeout(timer);
+      opts.signal?.removeEventListener('abort', stop);
+    };
     child.stdout!.on('data', (d: Buffer) => {
       if (stdout.length < MAX_OUT) stdout += d.toString();
       opts.onStdout?.(d.toString());
@@ -56,11 +62,11 @@ function runKit(person: KitPerson, args: string[], opts: RunOpts = {}): Promise<
       if (stderr.length < 64 * 1024) stderr += d.toString();
     });
     child.on('error', (e) => {
-      clearTimeout(timer);
+      cleanup();
       reject(new KitError(`taskdesk could not start: ${e.message}`, null));
     });
     child.on('close', (code) => {
-      clearTimeout(timer);
+      cleanup();
       if (timedOut) reject(new KitError(`taskdesk ${args[0] ?? ''} took too long`, null));
       else resolve({ code, stdout, stderr });
     });
@@ -151,6 +157,14 @@ export type GatewayStatus = {
     /** When it was last signed in through the browser, and for how many days at most (kit/lib/signin.mjs). */
     signedInAt?: string;
     maxAgeDays?: number;
+    /** Its sign-in is sealed to the person's devices (connseal.ts), none in the clear here. */
+    sealed?: boolean;
+    /** A sign-in in the clear at "Asks you": Taskdesk seals it next (connseal.ts sealWaiting). */
+    clear?: boolean;
+    /** Set by Taskdesk (logins.ts withSeal): sealed to devices of which none is linked now. */
+    locked?: boolean;
+    /** Set by Taskdesk (logins.ts withSeal): its unseal to "Fills at once" waits for an approval on a device. */
+    unsealing?: boolean;
   }[];
 };
 /** A stored key (never its value): its service (Keychain style; `taskdesk` for connector keys), when it was stored, its last check. */
