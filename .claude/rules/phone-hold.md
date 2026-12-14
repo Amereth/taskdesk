@@ -2,6 +2,7 @@
 paths:
   - "server/phonehold.ts"
   - "server/phonehold.test.ts"
+  - "server/phoneholdrelay.test.ts"
   - "server/push.ts"
 ---
 
@@ -9,6 +10,6 @@ Phones wait while their person uses Taskdesk on a computer, when the person turn
 
 The person's switch: Settings › Notifications › "Hold phone notifications while you use Taskdesk on a computer" (`phoneHold` in `settings.ts`, off by default (on only when the person turned it on, so nobody's notifications change by themselves), each person's own; `POST /api/settings {phoneHold}`; ⌘K "Hold phone notifications: on / off"; in `SETTINGS_INDEX` and in `web/settings.cases.json`, where the phone apps are `later`: their Notifications page does not show it yet).
 
-Tests: `server/phonehold.test.ts` (the rules, and the watcher on the test runner's clock with a sender of its own, `startPush(send)`).
+Tests: `server/phonehold.test.ts` (the rules, and the watcher on the test runner's clock with a sender of its own, `startPush(send)`); `server/phoneholdrelay.test.ts` (the watcher with the real sender, `notifyTask`, through the relay Worker in memory to a fake Apple, like `pushrelay.test.ts`: what the phone opens with its key, and when; the test only keeps the sender's promises to know when a send has left, so it needs no waits).
 
 See also: `phone-listener-ios-push`, `clipboard`, `web-push`, `settings-parity`.
